@@ -18,14 +18,14 @@ tmp/remaining_definitions.owl: $(SRC) tmp/remaining_classes.txt
 	$(ROBOT) filter -i $< -T tmp/remaining_classes.txt --axioms "equivalent annotation" --trim false -o $@
 
 # temporary workaround to strip assertion of rdf:type as an AP from ENVO - https://github.com/EnvironmentOntology/envo/issues/1646
-mirror-envo: | $(TMPDIR)
-	if [ $(MIR) = true ] && [ $(IMP) = true ]; then \
-		curl -L $(OBOBASE)/envo.owl --create-dirs \
-		  -o $(TMPDIR)/envo.owl --retry 4 --max-time 200 && \
-		$(ROBOT) remove -i $(TMPDIR)/envo.owl --select complement \
+ifeq ($(MIR),true)
+$(MIRRORDIR)/envo.owl: download-mirror-envo
+	if [ -f $(TMPDIR)/download-mirror-envo.owl ]; then \
+		$(ROBOT) remove -i $(TMPDIR)/download-mirror-envo.owl --select complement \
 		  --drop-axiom-annotations rdf:type \
 		  remove --term rdf:type --select annotation-properties \
-		  -o $(TMPDIR)/$@.owl ; fi
+		  convert --format ofn -o $@ ; fi
+endif
 
 ##########################
 ##### Pattern labels #####
@@ -47,7 +47,7 @@ update_pattern_labels: $(TMPDIR)/$(ONT)-merged.db
 # Skip pattern validation (doesn't allow ' ' as sep in lethal stage pattern)
 # and don't make pattern.owl
 # Note that patterns don't work with latest ODK yet - use dev
-$(TMPDIR)/pattern_schema_checks:
+$(TMPDIR)/stamp-pattern-schema-checks:
 	touch $@
 
 $(PATTERNDIR)/pattern.owl:
@@ -68,14 +68,14 @@ $(PATTERNDIR)/pattern.owl:
 # defined shorthands.
 # (Whether it is a good idea to have those shorthands defined in FBdv
 #  in the first place is another question.)
-mirror-fbdv: | $(TMPDIR)
-	if [ $(MIR) = true ] && [ $(IMP) = true ]; then \
-		curl -L $(OBOBASE)/fbdv/fbdv-base.owl --create-dirs \
-		  -o $(TMPDIR)/fbdv.owl --retry 4 --max-time 200 && \
-		$(ROBOT) remove -i $(TMPDIR)/fbdv.owl \
+ifeq ($(MIR),true)
+$(MIRRORDIR)/fbdv.owl: download-mirror-fbdv
+	if [ -f $(TMPDIR)/download-mirror-fbdv.owl ]; then \
+		$(ROBOT) remove -i $(TMPDIR)/download-mirror-fbdv.owl \
 		  --term RO:0002087 --term RO:0002090 \
 		  --term RO:0002092 --axioms annotation \
-		  convert -o $@.tmp.owl && mv $@.tmp.owl $(TMPDIR)/$@.owl; fi
+		  convert --format ofn -o $@ ; fi
+endif
 
 
 #######################################################
@@ -126,8 +126,13 @@ LETHAL_TABLE = ../patterns/data/default/dpoIncreasedMortality.tsv
 # regenerated during mirror-building releases and committed — the normal ODK
 # component lifecycle.
 ifeq ($(MIR),true)
-$(COMPONENTSDIR)/lethal_class_hierarchy.owl: $(LETHAL_TABLE) $(MIRRORDIR)/fbdv.owl $(MIRRORDIR)/ro.owl ../scripts/build_lethal_hierarchy.py
-	python3 ../scripts/build_lethal_hierarchy.py $(LETHAL_TABLE) $(MIRRORDIR)/fbdv.owl $(MIRRORDIR)/ro.owl $(TMPDIR)/lethal_class_hierarchy_template.tsv &&\
+# Mirrors are OWL Functional Syntax since ODK 1.7; build_lethal_hierarchy.py
+# reads them with pronto and rdflib, which need RDF/XML.
+$(TMPDIR)/lethal-mirror-%.owl: $(MIRRORDIR)/%.owl | $(TMPDIR)
+	$(ROBOT) convert -i $< --format owl -o $@
+
+$(COMPONENTSDIR)/lethal_class_hierarchy.owl: $(LETHAL_TABLE) $(TMPDIR)/lethal-mirror-fbdv.owl $(TMPDIR)/lethal-mirror-ro.owl ../scripts/build_lethal_hierarchy.py
+	python3 ../scripts/build_lethal_hierarchy.py $(LETHAL_TABLE) $(TMPDIR)/lethal-mirror-fbdv.owl $(TMPDIR)/lethal-mirror-ro.owl $(TMPDIR)/lethal_class_hierarchy_template.tsv &&\
 	$(ROBOT) template --template $(TMPDIR)/lethal_class_hierarchy_template.tsv \
 		--ontology-iri $(ONTBASE)/$@ --output $@ &&\
 	rm $(TMPDIR)/lethal_class_hierarchy_template.tsv
